@@ -14,12 +14,15 @@ function createContentContext(document, locationHref, options = {}) {
     URL,
     setTimeout,
     clearTimeout,
+    setInterval,
+    clearInterval,
     document,
     location: { href: locationHref },
     globalThis: {
       YoutubeAutoplayContentConfig: options.config || {
         videoWaitTimeoutMs: 20,
-        videoWaitIntervalMs: 1
+        videoWaitIntervalMs: 1,
+        shortsCompletionPollMs: 1
       },
       YoutubeAutoplayShared: {
         getYoutubeVideoKind(url) {
@@ -383,6 +386,74 @@ test("play는 ended 비디오를 종료 메시지로 처리한다", async () => 
     ended: true
   });
   assert.deepEqual(normalize(messages), []);
+});
+
+test("쇼츠가 끝에서 처음으로 loop되면 완료 메시지를 보내고 pause한다", async () => {
+  const listeners = {};
+  let pauseCalls = 0;
+  const video = {
+    currentTime: 9.8,
+    duration: 10,
+    ended: false,
+    getClientRects() {
+      return [{ width: 360, height: 640 }];
+    },
+    play() {
+      return Promise.resolve();
+    },
+    pause() {
+      pauseCalls += 1;
+    },
+    addEventListener(type, fn) {
+      listeners[type] = fn;
+    },
+    removeEventListener(type) {
+      delete listeners[type];
+    }
+  };
+
+  const { listener, messages } = loadContentScript(
+    {
+      querySelectorAll(selector) {
+        return selector === "video" ? [video] : [];
+      },
+      querySelector(selector) {
+        if (selector === "title") {
+          return { textContent: "Shorts - YouTube" };
+        }
+
+        return null;
+      }
+    },
+    "https://www.youtube.com/shorts/short123",
+    {
+      config: {
+        videoWaitTimeoutMs: 20,
+        videoWaitIntervalMs: 1,
+        shortsCompletionPollMs: 1
+      }
+    }
+  );
+
+  const result = await new Promise((resolve) => {
+    listener({ type: "youtube-autoplay:play" }, {}, resolve);
+  });
+
+  assert.deepEqual(normalize(result), {
+    ok: true,
+    ended: false
+  });
+
+  video.currentTime = 0.2;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+
+  assert.equal(pauseCalls, 1);
+  assert.deepEqual(normalize(messages), [
+    {
+      type: "youtube-autoplay:ended",
+      url: "https://www.youtube.com/shorts/short123"
+    }
+  ]);
 });
 
 test("content script는 같은 context에서 두 번 실행돼도 listener를 한 번만 등록한다", () => {

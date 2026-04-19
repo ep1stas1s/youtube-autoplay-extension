@@ -7,6 +7,8 @@
 
   const shared = globalThis.YoutubeAutoplayShared;
   let activeEndedHandler = null;
+  let activeVideo = null;
+  let activeShortsTimer = null;
 
   function readConfigNumber(name, fallback) {
     const config = globalThis.YoutubeAutoplayContentConfig || {};
@@ -57,6 +59,69 @@
     }
 
     return video;
+  }
+
+  function clearActiveCompletionHandlers() {
+    if (activeVideo && activeEndedHandler) {
+      activeVideo.removeEventListener("ended", activeEndedHandler);
+    }
+
+    if (activeShortsTimer) {
+      clearInterval(activeShortsTimer);
+    }
+
+    activeVideo = null;
+    activeEndedHandler = null;
+    activeShortsTimer = null;
+  }
+
+  function sendCompletion(video) {
+    clearActiveCompletionHandlers();
+
+    try {
+      video.pause();
+    } catch (_error) {
+      // Some test doubles do not implement pause.
+    }
+
+    chrome.runtime.sendMessage({ type: "youtube-autoplay:ended", url: location.href });
+  }
+
+  function watchShortsLoop(video) {
+    let previousTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const initialDuration = Number.isFinite(video.duration) ? video.duration : 0;
+    let wasNearEnd = initialDuration > 0 &&
+      previousTime >= Math.max(initialDuration - Math.min(0.75, initialDuration * 0.1), 0);
+    const pollMs = readConfigNumber("shortsCompletionPollMs", 250);
+
+    activeShortsTimer = setInterval(() => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+
+      if (video.ended) {
+        sendCompletion(video);
+        return;
+      }
+
+      if (duration <= 0) {
+        previousTime = currentTime;
+        return;
+      }
+
+      const nearEndThreshold = Math.max(duration - Math.min(0.75, duration * 0.1), 0);
+      const loopStartThreshold = Math.min(1, duration * 0.2);
+
+      if (currentTime >= nearEndThreshold) {
+        wasNearEnd = true;
+      }
+
+      if (wasNearEnd && currentTime < previousTime && currentTime <= loopStartThreshold) {
+        sendCompletion(video);
+        return;
+      }
+
+      previousTime = currentTime;
+    }, pollMs);
   }
 
   function readTitle() {
@@ -114,18 +179,21 @@
       return { ok: false, reason: "video-not-found" };
     }
 
-    if (activeEndedHandler) {
-      video.removeEventListener("ended", activeEndedHandler);
-    }
+    clearActiveCompletionHandlers();
 
     if (video.ended) {
       return { ok: true, ended: true };
     }
 
     activeEndedHandler = () => {
-      chrome.runtime.sendMessage({ type: "youtube-autoplay:ended", url: location.href });
+      sendCompletion(video);
     };
+    activeVideo = video;
     video.addEventListener("ended", activeEndedHandler, { once: true });
+
+    if (page.kind === "shorts") {
+      watchShortsLoop(video);
+    }
 
     try {
       await video.play();
