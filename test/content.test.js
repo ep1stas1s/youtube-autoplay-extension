@@ -6,6 +6,7 @@ const vm = require("node:vm");
 
 function loadContentScript(document, locationHref) {
   let listener = null;
+  const messages = [];
   const source = fs.readFileSync(path.join(__dirname, "..", "extension", "content.js"), "utf8");
   const context = {
     console,
@@ -41,14 +42,16 @@ function loadContentScript(document, locationHref) {
             listener = fn;
           }
         },
-        sendMessage() {}
+        sendMessage(message) {
+          messages.push(message);
+        }
       }
     }
   };
 
   vm.runInNewContext(source, context, { filename: "extension/content.js" });
 
-  return { listener, context };
+  return { listener, context, messages };
 }
 
 function inspectThroughListener(listener) {
@@ -70,6 +73,9 @@ test("inspect는 video 요소가 있으면 playable true를 반환한다", async
   const video = {
     readyState: 4,
     ended: false,
+    getClientRects() {
+      return [{ width: 640, height: 360 }];
+    },
     play() {
       return Promise.resolve();
     },
@@ -111,6 +117,9 @@ test("inspect는 video 요소가 늦게 생기면 다시 찾는다", async () =>
   const video = {
     readyState: 4,
     ended: false,
+    getClientRects() {
+      return [{ width: 640, height: 360 }];
+    },
     play() {
       return Promise.resolve();
     },
@@ -205,4 +214,161 @@ test("main video selector가 첫 video보다 우선한다", async () => {
     kind: "video",
     ended: false
   });
+});
+
+test("hidden first video보다 visible second video를 사용한다", async () => {
+  const hiddenFirstVideo = {
+    id: "hidden-first",
+    readyState: 4,
+    ended: true,
+    getClientRects() {
+      return [];
+    },
+    play() {
+      return Promise.resolve();
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  const visibleSecondVideo = {
+    id: "visible-second",
+    readyState: 4,
+    ended: false,
+    getClientRects() {
+      return [{ width: 640, height: 360 }];
+    },
+    play() {
+      return Promise.resolve();
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const { listener } = loadContentScript(
+    {
+      querySelectorAll(selector) {
+        if (selector === "video") {
+          return [hiddenFirstVideo, visibleSecondVideo];
+        }
+
+        return [];
+      },
+      querySelector(selector) {
+        if (selector === "title") {
+          return { textContent: "Visible Second - YouTube" };
+        }
+
+        return null;
+      }
+    },
+    "https://www.youtube.com/watch?v=abc123"
+  );
+
+  assert.deepEqual(normalize(await inspectThroughListener(listener)), {
+    playable: true,
+    url: "https://www.youtube.com/watch?v=abc123",
+    title: "Visible Second",
+    kind: "video",
+    ended: false
+  });
+});
+
+test("visible video가 없으면 비공개 fallback 대신 video-not-found를 반환한다", async () => {
+  const hiddenFirstVideo = {
+    id: "hidden-first",
+    readyState: 4,
+    ended: true,
+    getClientRects() {
+      return [];
+    },
+    play() {
+      return Promise.resolve();
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  const hiddenSecondVideo = {
+    id: "hidden-second",
+    readyState: 4,
+    ended: false,
+    getClientRects() {
+      return [];
+    },
+    play() {
+      return Promise.resolve();
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const { listener } = loadContentScript(
+    {
+      querySelectorAll(selector) {
+        if (selector === "video") {
+          return [hiddenFirstVideo, hiddenSecondVideo];
+        }
+
+        return [];
+      },
+      querySelector() {
+        return null;
+      }
+    },
+    "https://www.youtube.com/watch?v=abc123"
+  );
+
+  assert.deepEqual(normalize(await inspectThroughListener(listener)), {
+    playable: false,
+    reason: "video-not-found"
+  });
+});
+
+test("play는 ended 비디오를 종료 메시지로 처리한다", async () => {
+  const endedVideo = {
+    readyState: 4,
+    ended: true,
+    getClientRects() {
+      return [{ width: 640, height: 360 }];
+    },
+    play() {
+      return Promise.resolve();
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const { listener, messages } = loadContentScript(
+    {
+      querySelectorAll(selector) {
+        if (selector === "video") {
+          return [endedVideo];
+        }
+
+        return [];
+      },
+      querySelector(selector) {
+        if (selector === "title") {
+          return { textContent: "Ended - YouTube" };
+        }
+
+        return null;
+      }
+    },
+    "https://www.youtube.com/watch?v=abc123"
+  );
+
+  const result = await new Promise((resolve) => {
+    listener({ type: "youtube-autoplay:play" }, {}, resolve);
+  });
+
+  assert.deepEqual(normalize(result), {
+    ok: true,
+    ended: true
+  });
+  assert.deepEqual(normalize(messages), [
+    {
+      type: "youtube-autoplay:ended",
+      url: "https://www.youtube.com/watch?v=abc123"
+    }
+  ]);
 });

@@ -28,7 +28,7 @@
       return false;
     });
 
-    return visibleVideo || videos[0] || null;
+    return visibleVideo || null;
   }
 
   async function waitForVideoElement({ timeoutMs = 1500, intervalMs = 100 } = {}) {
