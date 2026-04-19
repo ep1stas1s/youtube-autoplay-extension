@@ -242,3 +242,77 @@ test("시작 실패 응답이면 팝업을 닫지 않는다", async () => {
   assert.equal(document.elements["popup-status"].textContent, "자동 재생을 시작하지 못했습니다.");
   assert.equal(document.elements["start-button"].disabled, false);
 });
+
+test("시작 성공 응답이면 팝업을 닫는다", async () => {
+  const document = createPopupDocument();
+  const closeCalls = [];
+  const chrome = {
+    tabs: {
+      async query() {
+        return [
+          { id: 1, index: 0, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" }
+        ];
+      },
+      async sendMessage() {
+        return { playable: true, url: "https://www.youtube.com/watch?v=abc123", title: "First" };
+      }
+    },
+    runtime: {
+      async sendMessage() {
+        return { ok: true };
+      }
+    }
+  };
+
+  const controller = createPopupController({
+    document,
+    chrome,
+    closeWindow() {
+      closeCalls.push(true);
+    }
+  });
+
+  await controller.scanCurrentWindow();
+  document.elements["start-button"].click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(closeCalls.length, 1);
+});
+
+test("시작 중 runtime sendMessage가 throw되면 팝업을 닫지 않는다", async () => {
+  const document = createPopupDocument();
+  const closeCalls = [];
+  const chrome = {
+    tabs: {
+      async query() {
+        return [
+          { id: 1, index: 0, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" }
+        ];
+      },
+      async sendMessage() {
+        return { playable: true, url: "https://www.youtube.com/watch?v=abc123", title: "First" };
+      }
+    },
+    runtime: {
+      async sendMessage() {
+        throw new Error("runtime unavailable");
+      }
+    }
+  };
+
+  const controller = createPopupController({
+    document,
+    chrome,
+    closeWindow() {
+      closeCalls.push(true);
+    }
+  });
+
+  await controller.scanCurrentWindow();
+  document.elements["start-button"].click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(closeCalls.length, 0);
+  assert.equal(document.elements["popup-status"].textContent, "자동 재생을 시작하지 못했습니다.");
+  assert.equal(document.elements["start-button"].disabled, false);
+});
