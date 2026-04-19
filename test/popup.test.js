@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const { createPopupController, moveItem } = require("../extension/popup");
 
 function createElement(tagName) {
+  const listeners = {};
+
   return {
     tagName,
     className: "",
@@ -14,6 +16,10 @@ function createElement(tagName) {
     attributes: {},
     children: [],
     addEventListener() {},
+    listeners,
+    addEventListener(type, fn) {
+      listeners[type] = fn;
+    },
     append(...nodes) {
       this.children.push(...nodes);
     },
@@ -26,6 +32,11 @@ function createElement(tagName) {
     },
     setAttribute(name, value) {
       this.attributes[name] = value;
+    },
+    click() {
+      if (listeners.click) {
+        listeners.click({ preventDefault() {} });
+      }
     }
   };
 }
@@ -50,18 +61,26 @@ function createPopupDocument() {
   };
 }
 
-function createChromeApi({ tabs, sendMessage }) {
+function createChromeApi({ tabs, tabsSendMessage, runtimeSendMessage }) {
   return {
     tabs: {
       async query() {
         return tabs;
       },
       async sendMessage(tabId, message) {
-        return sendMessage(tabId, message);
+        if (typeof tabsSendMessage === "function") {
+          return tabsSendMessage(tabId, message);
+        }
+
+        return undefined;
       }
     },
     runtime: {
-      async sendMessage() {
+      async sendMessage(message) {
+        if (typeof runtimeSendMessage === "function") {
+          return runtimeSendMessage(message);
+        }
+
         return { ok: true };
       }
     }
@@ -94,7 +113,7 @@ test("inspect가 playable false를 반환하면 탭을 제외한다", async () =
     tabs: [
       { id: 1, index: 0, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" }
     ],
-    sendMessage() {
+    tabsSendMessage() {
       return { playable: false };
     }
   });
@@ -108,4 +127,118 @@ test("inspect가 playable false를 반환하면 탭을 제외한다", async () =
   await controller.scanCurrentWindow();
 
   assert.deepEqual(controller.getState().queue, []);
+});
+
+test("inspect 성공 응답이 있으면 큐에 채워진다", async () => {
+  const document = createPopupDocument();
+  const chrome = createChromeApi({
+    tabs: [
+      { id: 1, index: 1, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" },
+      { id: 2, index: 0, windowId: 10, url: "https://www.youtube.com/shorts/short123", title: "Second" }
+    ],
+    tabsSendMessage(tabId, message) {
+      if (message.type !== "youtube-autoplay:inspect") {
+        return { ok: true };
+      }
+
+      if (tabId === 1) {
+        return { playable: true, url: "https://www.youtube.com/watch?v=abc123", title: "First live" };
+      }
+
+      return { playable: true, url: "https://www.youtube.com/shorts/short123", title: "Second live" };
+    }
+  });
+
+  const controller = createPopupController({
+    document,
+    chrome,
+    closeWindow() {}
+  });
+
+  await controller.scanCurrentWindow();
+
+  assert.deepEqual(controller.getState().queue, [
+    {
+      tabId: 2,
+      windowId: 10,
+      url: "https://www.youtube.com/shorts/short123",
+      title: "Second live",
+      kind: "shorts"
+    },
+    {
+      tabId: 1,
+      windowId: 10,
+      url: "https://www.youtube.com/watch?v=abc123",
+      title: "First live",
+      kind: "video"
+    }
+  ]);
+});
+
+test("inspect가 throw하면 URL fallback entry를 넣는다", async () => {
+  const document = createPopupDocument();
+  const chrome = createChromeApi({
+    tabs: [
+      { id: 1, index: 0, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" }
+    ],
+    tabsSendMessage() {
+      throw new Error("inspect failed");
+    }
+  });
+
+  const controller = createPopupController({
+    document,
+    chrome,
+    closeWindow() {}
+  });
+
+  await controller.scanCurrentWindow();
+
+  assert.deepEqual(controller.getState().queue, [
+    {
+      tabId: 1,
+      windowId: 10,
+      url: "https://www.youtube.com/watch?v=abc123",
+      title: "First",
+      kind: "video"
+    }
+  ]);
+});
+
+test("시작 실패 응답이면 팝업을 닫지 않는다", async () => {
+  const document = createPopupDocument();
+  const closeCalls = [];
+  const chrome = {
+    tabs: {
+      async query() {
+        return [
+          { id: 1, index: 0, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" }
+        ];
+      },
+      async sendMessage() {
+        return { playable: true, url: "https://www.youtube.com/watch?v=abc123", title: "First" };
+      }
+    },
+    runtime: {
+      async sendMessage() {
+        return { ok: false, reason: "boom" };
+      }
+    }
+  };
+
+  const controller = createPopupController({
+    document,
+    chrome,
+    closeWindow() {
+      closeCalls.push(true);
+    }
+  });
+
+  await controller.scanCurrentWindow();
+  document.elements["start-button"].click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(closeCalls.length, 0);
+  assert.equal(document.elements["popup-status"].textContent, "자동 재생을 시작하지 못했습니다.");
+  assert.equal(document.elements["start-button"].disabled, false);
 });

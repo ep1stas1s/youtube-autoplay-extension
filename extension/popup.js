@@ -247,10 +247,14 @@
       updateControls();
 
       try {
-        await chrome.runtime.sendMessage({
+        const response = await chrome.runtime.sendMessage({
           type: "youtube-autoplay:start",
           queue: state.queue
         });
+
+        if (response && response.ok === false) {
+          throw new Error(response.reason || "start failed");
+        }
 
         closeWindow();
       } catch (_error) {
