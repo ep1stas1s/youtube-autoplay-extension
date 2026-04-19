@@ -57,11 +57,13 @@ Manifest V3 확장 프로그램을 정의한다.
 - background service worker를 등록한다.
 - YouTube 탭 접근 권한을 선언한다.
 - 탭 조회, 탭 활성화, 탭 메시징에 필요한 권한을 선언한다.
+- background service worker idle shutdown 이후 같은 브라우저 세션 안에서 큐 상태를 복구할 수 있도록 session storage 권한을 선언한다.
 
 예상 권한:
 
 - `tabs`
 - `scripting`
+- `storage`
 - `https://www.youtube.com/*` 및 `https://youtube.com/*`에 대한 host permission
 
 ### 팝업
@@ -103,8 +105,9 @@ Manifest V3 확장 프로그램을 정의한다.
 - content script로부터 완료 메시지를 받는다.
 - 유효하지 않거나, 닫혔거나, 접근할 수 없거나, 영상이 아니거나, 이미 끝난 항목을 건너뛴다.
 - 큐가 끝날 때까지 다음 항목으로 이동한다.
+- Manifest V3 service worker가 idle shutdown되어도 같은 브라우저 세션 안에서는 큐를 이어갈 수 있도록 `chrome.storage.session`에 작은 queue state를 저장한다.
 
-Manifest V3 service worker는 잠들 수 있으므로 큐 상태는 작고 단순하게 유지한다. 첫 버전은 브라우저 재시작 복구를 지원하지 않는다.
+Manifest V3 service worker는 잠들 수 있으므로 큐 상태는 작고 단순하게 유지한다. 저장 대상은 현재 큐, 현재 index, 현재 항목, 다음 resume index, run id 정도로 제한한다. 이 저장소는 session-scoped이므로 service worker idle shutdown 복구만 목표로 하며, 브라우저 재시작 후 복구는 지원하지 않는다.
 
 ### Content Script
 
@@ -141,6 +144,8 @@ content script는 YouTube의 변동이 큰 DOM 컨트롤보다 네이티브 `HTM
 `kind`는 `video` 또는 `shorts`다.
 
 background service worker는 `tabId`를 기본 재생 대상으로 사용한다. 각 항목을 재생하기 전에 탭이 여전히 존재하는지, URL이 여전히 재생 가능한 YouTube 영상인지 확인한다.
+
+background service worker의 runtime queue state는 `chrome.storage.session`에도 같은 세션 범위로 저장한다. 새 큐가 시작되거나, 현재 항목에서 대기하거나, 큐가 종료될 때 저장 상태를 갱신한다. 겹치는 start 요청이 들어와도 이전 run의 비동기 저장이 새 run의 저장 상태를 덮어쓰지 않도록 storage write는 순서대로 처리하고 run id를 다시 확인한다.
 
 ## URL 규칙
 
@@ -185,6 +190,7 @@ background service worker는 `tabId`를 기본 재생 대상으로 사용한다.
 - 이미 끝난 영상은 재생 단계에서 건너뛴다.
 - 활성 `video` 요소를 찾을 수 없으면 해당 큐 항목을 건너뛴다.
 - Chrome 자동재생 정책으로 재생이 차단되면 현재 탭을 활성 상태로 두고 큐 진행을 멈춘다.
+- service worker idle shutdown 이후 완료 메시지가 도착하면 session storage에 남은 queue state를 복원하고 다음 항목으로 이동한다.
 - 마지막 큐 항목이 끝나면 별도 알림 없이 종료한다.
 
 ## 테스트와 검증
@@ -208,8 +214,9 @@ background service worker는 `tabId`를 기본 재생 대상으로 사용한다.
 ## 구현 메모
 
 - 모든 확장 프로그램 소스 파일은 `extension/` 안에 둔다.
-- 첫 버전에서는 persistent storage를 사용하지 않는다.
+- 브라우저 재시작 복구용 persistent storage는 사용하지 않는다.
+- background queue state는 service worker idle shutdown 복구를 위해 `chrome.storage.session`에만 저장한다.
 - 팝업 상태는 `popup.js` 안에만 둔다.
-- 재생 상태는 `background.js` 안에만 둔다.
+- 재생 상태의 authoritative controller는 `background.js`에 두고, session storage는 같은 브라우저 세션 안의 복구용 snapshot으로만 사용한다.
 - content script는 직접 `HTMLVideoElement` API를 사용한다.
 - UI 의존성 없이 브라우저 기본 drag-and-drop을 사용한다.

@@ -382,6 +382,93 @@ test("overlapping start는 이전 run이 새 queue 상태를 덮어쓰지 않는
   });
 });
 
+test("overlapping start의 오래된 storage write는 새 queue state를 덮어쓰지 않는다", async () => {
+  let storageSetCalls = 0;
+  const storageData = {};
+  const storageSession = {
+    data: storageData,
+    async get(key) {
+      return { [key]: storageData[key] };
+    },
+    async set(values) {
+      storageSetCalls += 1;
+
+      if (storageSetCalls === 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+
+      Object.assign(storageData, values);
+    }
+  };
+  const firstPlay = createDeferred();
+  const secondPlay = createDeferred();
+  const chromeApi = {
+    storage: { session: storageSession },
+    tabs: {
+      async get(tabId) {
+        if (tabId === 1) {
+          return { id: 1, url: "https://www.youtube.com/watch?v=old1" };
+        }
+
+        if (tabId === 2) {
+          return { id: 2, url: "https://www.youtube.com/watch?v=old2" };
+        }
+
+        if (tabId === 3) {
+          return { id: 3, url: "https://www.youtube.com/watch?v=new3" };
+        }
+
+        throw new Error("missing");
+      },
+      async update() {},
+      async sendMessage(tabId) {
+        if (tabId === 1) {
+          return firstPlay.promise;
+        }
+
+        if (tabId === 3) {
+          return secondPlay.promise;
+        }
+
+        return { ok: true, ended: true };
+      }
+    }
+  };
+  const controller = createQueueController(chromeApi);
+
+  const firstStart = controller.start([
+    { tabId: 1, windowId: 10, url: "https://www.youtube.com/watch?v=old1", title: "Old 1" },
+    { tabId: 2, windowId: 10, url: "https://www.youtube.com/watch?v=old2", title: "Old 2" }
+  ]);
+
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(storageSetCalls, 1);
+
+  const secondStart = controller.start([
+    { tabId: 3, windowId: 10, url: "https://www.youtube.com/watch?v=new3", title: "New 3" }
+  ]);
+
+  secondPlay.resolve({ ok: true, ended: false });
+  await Promise.all([firstStart, secondStart]);
+
+  assert.deepEqual(normalize(storageData.youtubeAutoplayQueueState), {
+    queue: [
+      { tabId: 3, windowId: 10, url: "https://www.youtube.com/watch?v=new3", title: "New 3", kind: "video" }
+    ],
+    currentIndex: 0,
+    currentEntry: {
+      tabId: 3,
+      windowId: 10,
+      url: "https://www.youtube.com/watch?v=new3",
+      title: "New 3",
+      kind: "video"
+    },
+    resumeIndex: 1,
+    runId: 2
+  });
+});
+
 test('{ ok: false, reason: "video-not-found" } 응답은 다음 큐 항목으로 skip한다', async () => {
   const chromeApi = createChromeApi({
     tabsById: {

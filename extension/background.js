@@ -24,6 +24,7 @@
     let currentEntry = null;
     let resumeIndex = 0;
     let runId = 0;
+    let storageWriteChain = Promise.resolve();
 
     function getState() {
       return {
@@ -63,11 +64,21 @@
         return;
       }
 
-      try {
-        await sessionStorage.set({ [QUEUE_STATE_KEY]: exportQueueState() });
-      } catch (_error) {
-        // Keep the in-memory controller usable when session storage is unavailable.
-      }
+      storageWriteChain = storageWriteChain
+        .catch(() => {})
+        .then(async () => {
+          if (candidateRunId !== undefined && !isCurrentRun(candidateRunId)) {
+            return;
+          }
+
+          try {
+            await sessionStorage.set({ [QUEUE_STATE_KEY]: exportQueueState() });
+          } catch (_error) {
+            // Keep the in-memory controller usable when session storage is unavailable.
+          }
+        });
+
+      await storageWriteChain;
     }
 
     function importQueueState(state) {
