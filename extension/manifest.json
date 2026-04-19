@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube Tab Autoplay",
+  "version": "0.1.0",
+  "description": "현재 창의 YouTube 영상 탭을 원하는 순서대로 자동 재생합니다.",
+  "permissions": ["tabs", "scripting"],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://youtube.com/*"
+  ],
+  "action": {
+    "default_title": "YouTube Tab Autoplay",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*"
+      ],
+      "js": ["shared.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

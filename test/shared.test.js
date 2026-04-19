@@ -64,6 +64,18 @@ test("제목이 없으면 URL 기반 fallback 제목을 만든다", () => {
   );
 });
 
+test("잘못된 큐 입력은 null을 반환한다", () => {
+  assert.equal(
+    buildQueueEntry({
+      tabId: 1,
+      windowId: 1,
+      url: "https://www.youtube.com/results?search_query=test",
+      title: "검색"
+    }),
+    null
+  );
+});
+
 test("브라우저 global 경로로도 API를 노출한다", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "extension", "shared.js"), "utf8");
   const context = {
