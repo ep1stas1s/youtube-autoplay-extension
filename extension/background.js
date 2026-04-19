@@ -144,23 +144,44 @@
   if (root.chrome && root.chrome.runtime && root.chrome.runtime.onMessage) {
     const controller = createQueueController(root.chrome);
 
-    root.chrome.runtime.onMessage.addListener((message) => {
+    root.chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!message || typeof message.type !== "string") {
         return false;
       }
 
       if (message.type === "youtube-autoplay:start") {
-        void controller.start(message.nextQueue || message.queue || []).catch((error) => {
-          console.error(error);
-        });
-        return false;
+        void controller.start(message.nextQueue || message.queue || [])
+          .then(() => {
+            sendResponse({ ok: true });
+          })
+          .catch((error) => {
+            sendResponse({
+              ok: false,
+              reason: error && error.message ? error.message : "unknown-error"
+            });
+          });
+        return true;
       }
 
       if (message.type === "youtube-autoplay:ended") {
-        void controller.handleEnded(message.tabId).catch((error) => {
-          console.error(error);
-        });
-        return false;
+        const tabId = sender && sender.tab && sender.tab.id !== undefined ? sender.tab.id : message.tabId;
+
+        if (tabId === undefined || tabId === null) {
+          sendResponse({ ok: false, reason: "missing-tab-id" });
+          return true;
+        }
+
+        void controller.handleEnded(tabId)
+          .then(() => {
+            sendResponse({ ok: true });
+          })
+          .catch((error) => {
+            sendResponse({
+              ok: false,
+              reason: error && error.message ? error.message : "unknown-error"
+            });
+          });
+        return true;
       }
 
       return false;
