@@ -1,5 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
 
 const {
   getYoutubeVideoKind,
@@ -57,6 +60,27 @@ test("제목이 없으면 URL 기반 fallback 제목을 만든다", () => {
   );
   assert.equal(
     fallbackTitleForUrl("https://www.youtube.com/shorts/short123"),
+    "YouTube Shorts short123"
+  );
+});
+
+test("브라우저 global 경로로도 API를 노출한다", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "extension", "shared.js"), "utf8");
+  const context = {
+    console,
+    URL,
+    globalThis: {}
+  };
+
+  vm.runInNewContext(source, context, { filename: "extension/shared.js" });
+
+  assert.equal(typeof context.globalThis.YoutubeAutoplayShared, "object");
+  assert.equal(
+    context.globalThis.YoutubeAutoplayShared.getYoutubeVideoKind("https://www.youtube.com/watch?v=abc123"),
+    "video"
+  );
+  assert.equal(
+    context.globalThis.YoutubeAutoplayShared.fallbackTitleForUrl("https://www.youtube.com/shorts/short123"),
     "YouTube Shorts short123"
   );
 });
