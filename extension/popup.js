@@ -54,7 +54,7 @@
     function renderEmptyState() {
       const item = document.createElement("li");
       item.className = "queue-empty";
-      item.textContent = "현재 창에서 재생할 수 있는 YouTube 탭이 없습니다.";
+      item.textContent = "현재 창에서 재생할 수 있는 유튜브 탭이 없습니다.";
       item.setAttribute("role", "presentation");
       listEl.appendChild(item);
     }
@@ -111,7 +111,7 @@
 
       const kind = document.createElement("span");
       kind.className = `kind-label kind-label-${entry.kind}`;
-      kind.textContent = entry.kind === "shorts" ? "Shorts" : "영상";
+      kind.textContent = entry.kind === "shorts" ? "쇼츠" : "영상";
 
       const url = document.createElement("span");
       url.className = "queue-item-url";
@@ -166,7 +166,7 @@
 
     async function scanCurrentWindow() {
       state.isScanning = true;
-      setStatus("현재 창의 YouTube 탭을 불러오는 중...");
+      setStatus("현재 창의 유튜브 탭을 불러오는 중...");
       renderQueue();
 
       try {
@@ -188,6 +188,7 @@
 
         for (const tab of playableTabs) {
           let entry = null;
+          let inspectFailed = false;
 
           try {
             const response = await chrome.tabs.sendMessage(tab.id, {
@@ -203,10 +204,10 @@
               });
             }
           } catch (_error) {
-            entry = null;
+            inspectFailed = true;
           }
 
-          if (!entry) {
+          if (!entry && inspectFailed) {
             entry = shared.buildQueueEntry({
               tabId: tab.id,
               windowId: tab.windowId,
@@ -223,7 +224,7 @@
         state.queue = queue;
 
         if (queue.length === 0) {
-          setStatus("현재 창에서 재생 가능한 YouTube 탭이 없습니다.");
+          setStatus("현재 창에서 재생 가능한 유튜브 탭이 없습니다.");
         } else {
           setStatus(`${queue.length}개의 영상을 준비했습니다.`);
         }
