@@ -1,6 +1,19 @@
 (function attachContentScript() {
+  if (globalThis.YoutubeAutoplayContentLoaded) {
+    return;
+  }
+
+  globalThis.YoutubeAutoplayContentLoaded = true;
+
   const shared = globalThis.YoutubeAutoplayShared;
   let activeEndedHandler = null;
+
+  function readConfigNumber(name, fallback) {
+    const config = globalThis.YoutubeAutoplayContentConfig || {};
+    const value = config[name];
+
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+  }
 
   function getVideoElement() {
     const mainVideo = document.querySelector("video.html5-main-video");
@@ -31,7 +44,10 @@
     return visibleVideo || null;
   }
 
-  async function waitForVideoElement({ timeoutMs = 1500, intervalMs = 100 } = {}) {
+  async function waitForVideoElement({
+    timeoutMs = readConfigNumber("videoWaitTimeoutMs", 5000),
+    intervalMs = readConfigNumber("videoWaitIntervalMs", 100)
+  } = {}) {
     const deadline = Date.now() + timeoutMs;
     let video = getVideoElement();
 
@@ -115,7 +131,14 @@
       await video.play();
       return { ok: true, ended: false };
     } catch (error) {
-      return { ok: false, reason: "play-blocked", message: error.message };
+      const name = error && typeof error.name === "string" ? error.name : "Error";
+      const message = error && typeof error.message === "string" ? error.message : "";
+
+      if (name === "NotAllowedError") {
+        return { ok: false, reason: "play-blocked", message };
+      }
+
+      return { ok: false, reason: "play-failed", name, message };
     }
   }
 

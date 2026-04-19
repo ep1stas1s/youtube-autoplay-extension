@@ -16,6 +16,7 @@
   }
 
   const shared = resolveShared();
+  const QUEUE_STATE_KEY = "youtubeAutoplayQueueState";
 
   function createQueueController(chromeApi) {
     let queue = [];
@@ -29,6 +30,79 @@
         queue: queue.slice(),
         currentIndex
       };
+    }
+
+    function getSessionStorage() {
+      return chromeApi &&
+        chromeApi.storage &&
+        chromeApi.storage.session &&
+        typeof chromeApi.storage.session.get === "function" &&
+        typeof chromeApi.storage.session.set === "function"
+        ? chromeApi.storage.session
+        : null;
+    }
+
+    function exportQueueState() {
+      return {
+        queue: queue.slice(),
+        currentIndex,
+        currentEntry,
+        resumeIndex,
+        runId
+      };
+    }
+
+    async function saveQueueState(candidateRunId) {
+      if (candidateRunId !== undefined && !isCurrentRun(candidateRunId)) {
+        return;
+      }
+
+      const sessionStorage = getSessionStorage();
+
+      if (!sessionStorage) {
+        return;
+      }
+
+      try {
+        await sessionStorage.set({ [QUEUE_STATE_KEY]: exportQueueState() });
+      } catch (_error) {
+        // Keep the in-memory controller usable when session storage is unavailable.
+      }
+    }
+
+    function importQueueState(state) {
+      if (!state || !Array.isArray(state.queue)) {
+        return false;
+      }
+
+      queue = state.queue.map((entry) => shared.buildQueueEntry(entry)).filter(Boolean);
+      currentIndex = Number.isInteger(state.currentIndex) ? state.currentIndex : -1;
+      currentEntry = state.currentEntry ? shared.buildQueueEntry(state.currentEntry) : null;
+      resumeIndex = Number.isInteger(state.resumeIndex) ? state.resumeIndex : 0;
+      runId = Number.isInteger(state.runId) ? state.runId : runId;
+
+      if (queue.length === 0) {
+        currentIndex = -1;
+        currentEntry = null;
+        resumeIndex = 0;
+      }
+
+      return true;
+    }
+
+    async function restoreQueueState() {
+      const sessionStorage = getSessionStorage();
+
+      if (!sessionStorage) {
+        return false;
+      }
+
+      try {
+        const values = await sessionStorage.get(QUEUE_STATE_KEY);
+        return importQueueState(values && values[QUEUE_STATE_KEY]);
+      } catch (_error) {
+        return false;
+      }
     }
 
     function resetQueue() {
@@ -84,6 +158,32 @@
       return "skip";
     }
 
+    async function injectContentScripts(tabId) {
+      if (!chromeApi.scripting || typeof chromeApi.scripting.executeScript !== "function") {
+        return;
+      }
+
+      await chromeApi.scripting.executeScript({
+        target: { tabId },
+        files: ["shared.js", "content.js"]
+      });
+    }
+
+    async function sendPlayMessage(tabId) {
+      return chromeApi.tabs.sendMessage(tabId, {
+        type: "youtube-autoplay:play"
+      });
+    }
+
+    async function sendPlayMessageWithRetry(tabId) {
+      try {
+        return await sendPlayMessage(tabId);
+      } catch (_error) {
+        await injectContentScripts(tabId);
+        return sendPlayMessage(tabId);
+      }
+    }
+
     async function playEntry(candidateRunId, entry, index) {
       if (!isCurrentRun(candidateRunId)) {
         return "stale";
@@ -99,24 +199,23 @@
         return "skip";
       }
 
-      if (isCurrentRun(candidateRunId)) {
-        currentIndex = index;
-        currentEntry = entry;
-        resumeIndex = index + 1;
-      }
-
       try {
         await chromeApi.tabs.update(entry.tabId, { active: true });
       } catch (_error) {
         return "skip";
       }
 
+      if (isCurrentRun(candidateRunId)) {
+        currentIndex = index;
+        currentEntry = entry;
+        resumeIndex = index + 1;
+        await saveQueueState(candidateRunId);
+      }
+
       let response;
 
       try {
-        response = await chromeApi.tabs.sendMessage(entry.tabId, {
-          type: "youtube-autoplay:play"
-        });
+        response = await sendPlayMessageWithRetry(entry.tabId);
       } catch (_error) {
         return "skip";
       }
@@ -149,12 +248,14 @@
         }
 
         if (outcome === "wait") {
+          await saveQueueState(candidateRunId);
           return;
         }
       }
 
       if (isCurrentRun(candidateRunId)) {
         resetQueue();
+        await saveQueueState(candidateRunId);
       }
     }
 
@@ -169,9 +270,11 @@
       currentIndex = -1;
       currentEntry = null;
       resumeIndex = 0;
+      await saveQueueState(candidateRunId);
 
       if (queue.length === 0) {
         resetQueue();
+        await saveQueueState(candidateRunId);
         return;
       }
 
@@ -179,6 +282,10 @@
     }
 
     async function handleEnded(tabId) {
+      if (!currentEntry || queue.length === 0) {
+        await restoreQueueState();
+      }
+
       if (!currentEntry || currentEntry.tabId !== tabId) {
         return;
       }

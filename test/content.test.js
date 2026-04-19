@@ -4,8 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function loadContentScript(document, locationHref) {
+function createContentContext(document, locationHref, options = {}) {
   let listener = null;
+  const listeners = [];
   const messages = [];
   const source = fs.readFileSync(path.join(__dirname, "..", "extension", "content.js"), "utf8");
   const context = {
@@ -16,6 +17,10 @@ function loadContentScript(document, locationHref) {
     document,
     location: { href: locationHref },
     globalThis: {
+      YoutubeAutoplayContentConfig: options.config || {
+        videoWaitTimeoutMs: 20,
+        videoWaitIntervalMs: 1
+      },
       YoutubeAutoplayShared: {
         getYoutubeVideoKind(url) {
           const parsed = new URL(url);
@@ -40,6 +45,7 @@ function loadContentScript(document, locationHref) {
         onMessage: {
           addListener(fn) {
             listener = fn;
+            listeners.push(fn);
           }
         },
         sendMessage(message) {
@@ -49,9 +55,20 @@ function loadContentScript(document, locationHref) {
     }
   };
 
-  vm.runInNewContext(source, context, { filename: "extension/content.js" });
+  function run() {
+    vm.runInNewContext(source, context, { filename: "extension/content.js" });
+    return listener;
+  }
 
-  return { listener, context, messages };
+  run();
+
+  return { listener, listeners, context, messages, run };
+}
+
+function loadContentScript(document, locationHref, options = {}) {
+  const loaded = createContentContext(document, locationHref, options);
+
+  return loaded;
 }
 
 function inspectThroughListener(listener) {
@@ -366,4 +383,101 @@ test("play는 ended 비디오를 종료 메시지로 처리한다", async () => 
     ended: true
   });
   assert.deepEqual(normalize(messages), []);
+});
+
+test("content script는 같은 context에서 두 번 실행돼도 listener를 한 번만 등록한다", () => {
+  const loaded = createContentContext(
+    {
+      querySelectorAll() {
+        return [];
+      },
+      querySelector() {
+        return null;
+      }
+    },
+    "https://www.youtube.com/watch?v=abc123"
+  );
+
+  loaded.run();
+
+  assert.equal(loaded.listeners.length, 1);
+});
+
+test("play 거부가 NotAllowedError이면 play-blocked를 반환한다", async () => {
+  const video = {
+    ended: false,
+    getClientRects() {
+      return [{ width: 640, height: 360 }];
+    },
+    play() {
+      const error = new Error("gesture required");
+      error.name = "NotAllowedError";
+      return Promise.reject(error);
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const { listener } = loadContentScript(
+    {
+      querySelectorAll(selector) {
+        return selector === "video" ? [video] : [];
+      },
+      querySelector() {
+        return null;
+      }
+    },
+    "https://www.youtube.com/watch?v=abc123",
+    { config: { videoWaitTimeoutMs: 20, videoWaitIntervalMs: 1 } }
+  );
+
+  const result = await new Promise((resolve) => {
+    listener({ type: "youtube-autoplay:play" }, {}, resolve);
+  });
+
+  assert.deepEqual(normalize(result), {
+    ok: false,
+    reason: "play-blocked",
+    message: "gesture required"
+  });
+});
+
+test("play 거부가 NotAllowedError가 아니면 play-failed를 반환한다", async () => {
+  const video = {
+    ended: false,
+    getClientRects() {
+      return [{ width: 640, height: 360 }];
+    },
+    play() {
+      const error = new Error("play interrupted");
+      error.name = "AbortError";
+      return Promise.reject(error);
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const { listener } = loadContentScript(
+    {
+      querySelectorAll(selector) {
+        return selector === "video" ? [video] : [];
+      },
+      querySelector() {
+        return null;
+      }
+    },
+    "https://www.youtube.com/watch?v=abc123",
+    { config: { videoWaitTimeoutMs: 20, videoWaitIntervalMs: 1 } }
+  );
+
+  const result = await new Promise((resolve) => {
+    listener({ type: "youtube-autoplay:play" }, {}, resolve);
+  });
+
+  assert.deepEqual(normalize(result), {
+    ok: false,
+    reason: "play-failed",
+    name: "AbortError",
+    message: "play interrupted"
+  });
 });

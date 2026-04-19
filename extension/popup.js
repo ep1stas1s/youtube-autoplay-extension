@@ -164,6 +164,28 @@
       updateControls();
     }
 
+    async function injectContentScripts(tabId) {
+      if (!chrome.scripting || typeof chrome.scripting.executeScript !== "function") {
+        throw new Error("scripting unavailable");
+      }
+
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["shared.js", "content.js"]
+      });
+    }
+
+    async function inspectTab(tab) {
+      const message = { type: "youtube-autoplay:inspect" };
+
+      try {
+        return await chrome.tabs.sendMessage(tab.id, message);
+      } catch (_error) {
+        await injectContentScripts(tab.id);
+        return chrome.tabs.sendMessage(tab.id, message);
+      }
+    }
+
     async function scanCurrentWindow() {
       state.isScanning = true;
       setStatus("현재 창의 유튜브 탭을 불러오는 중...");
@@ -191,9 +213,7 @@
           let inspectFailed = false;
 
           try {
-            const response = await chrome.tabs.sendMessage(tab.id, {
-              type: "youtube-autoplay:inspect"
-            });
+            const response = await inspectTab(tab);
 
             if (response && response.playable === true) {
               entry = shared.buildQueueEntry({

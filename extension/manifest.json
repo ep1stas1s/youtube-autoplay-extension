@@ -3,7 +3,7 @@
   "name": "YouTube Tab Autoplay",
   "version": "0.1.0",
   "description": "현재 창의 YouTube 영상 탭을 원하는 순서대로 자동 재생합니다.",
-  "permissions": ["tabs", "scripting"],
+  "permissions": ["tabs", "scripting", "storage"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://youtube.com/*"

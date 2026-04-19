@@ -61,8 +61,8 @@ function createPopupDocument() {
   };
 }
 
-function createChromeApi({ tabs, tabsSendMessage, runtimeSendMessage }) {
-  return {
+function createChromeApi({ tabs, tabsSendMessage, runtimeSendMessage, executeScript }) {
+  const chrome = {
     tabs: {
       async query() {
         return tabs;
@@ -85,6 +85,16 @@ function createChromeApi({ tabs, tabsSendMessage, runtimeSendMessage }) {
       }
     }
   };
+
+  if (typeof executeScript === "function") {
+    chrome.scripting = {
+      async executeScript(details) {
+        return executeScript(details);
+      }
+    };
+  }
+
+  return chrome;
 }
 
 test("앞에서 뒤로 이동하면 항목 순서가 바뀐다", () => {
@@ -203,6 +213,84 @@ test("inspect가 throw하면 URL fallback entry를 넣는다", async () => {
       kind: "video"
     }
   ]);
+});
+
+test("inspect 메시지가 실패하면 content script 주입 후 inspect를 한 번 재시도한다", async () => {
+  const document = createPopupDocument();
+  const executeScriptCalls = [];
+  let inspectAttempts = 0;
+  const chrome = createChromeApi({
+    tabs: [
+      { id: 1, index: 0, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" }
+    ],
+    tabsSendMessage() {
+      inspectAttempts += 1;
+
+      if (inspectAttempts === 1) {
+        throw new Error("Receiving end does not exist");
+      }
+
+      return {
+        playable: true,
+        url: "https://www.youtube.com/watch?v=abc123",
+        title: "Injected First"
+      };
+    },
+    executeScript(details) {
+      executeScriptCalls.push(details);
+    }
+  });
+
+  const controller = createPopupController({
+    document,
+    chrome,
+    closeWindow() {}
+  });
+
+  await controller.scanCurrentWindow();
+
+  assert.deepEqual(executeScriptCalls, [
+    { target: { tabId: 1 }, files: ["shared.js", "content.js"] }
+  ]);
+  assert.deepEqual(controller.getState().queue, [
+    {
+      tabId: 1,
+      windowId: 10,
+      url: "https://www.youtube.com/watch?v=abc123",
+      title: "Injected First",
+      kind: "video"
+    }
+  ]);
+});
+
+test("inspect 재시도가 playable false이면 URL fallback 없이 탭을 제외한다", async () => {
+  const document = createPopupDocument();
+  let inspectAttempts = 0;
+  const chrome = createChromeApi({
+    tabs: [
+      { id: 1, index: 0, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" }
+    ],
+    tabsSendMessage() {
+      inspectAttempts += 1;
+
+      if (inspectAttempts === 1) {
+        throw new Error("Receiving end does not exist");
+      }
+
+      return { playable: false, reason: "video-not-found" };
+    },
+    executeScript() {}
+  });
+
+  const controller = createPopupController({
+    document,
+    chrome,
+    closeWindow() {}
+  });
+
+  await controller.scanCurrentWindow();
+
+  assert.deepEqual(controller.getState().queue, []);
 });
 
 test("시작 실패 응답이면 팝업을 닫지 않는다", async () => {
