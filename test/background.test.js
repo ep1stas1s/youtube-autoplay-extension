@@ -44,6 +44,17 @@ function createChromeApi({ tabsById, sendMessageResponses = [] }) {
   };
 }
 
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  return { promise, resolve, reject };
+}
+
 function loadBackgroundRuntime(chromeApi) {
   let listener = null;
   const source = fs.readFileSync(path.join(__dirname, "..", "extension", "background.js"), "utf8");
@@ -164,6 +175,97 @@ test("ended 메시지를 받으면 다음 큐 항목으로 이동한다", async 
     { tabId: 2, message: { type: "youtube-autoplay:play" } }
   ]);
   assert.deepEqual(controller.getState(), { queue: [], currentIndex: -1 });
+});
+
+test("overlapping start는 이전 run이 새 queue 상태를 덮어쓰지 않는다", async () => {
+  const firstPlay = createDeferred();
+  const secondPlay = createDeferred();
+  const chromeApi = {
+    tabs: {
+      async get(tabId) {
+        if (tabId === 1) {
+          return { id: 1, url: "https://www.youtube.com/watch?v=old1" };
+        }
+
+        if (tabId === 2) {
+          return { id: 2, url: "https://www.youtube.com/watch?v=old2" };
+        }
+
+        if (tabId === 3) {
+          return { id: 3, url: "https://www.youtube.com/watch?v=new3" };
+        }
+
+        throw new Error("missing");
+      },
+      async update() {},
+      async sendMessage(tabId) {
+        if (tabId === 1) {
+          return firstPlay.promise;
+        }
+
+        if (tabId === 3) {
+          return secondPlay.promise;
+        }
+
+        return { ok: true, ended: true };
+      }
+    }
+  };
+  const controller = createQueueController(chromeApi);
+
+  const firstStart = controller.start([
+    { tabId: 1, windowId: 10, url: "https://www.youtube.com/watch?v=old1", title: "Old 1" },
+    { tabId: 2, windowId: 10, url: "https://www.youtube.com/watch?v=old2", title: "Old 2" }
+  ]);
+
+  await Promise.resolve();
+
+  const secondStart = controller.start([
+    { tabId: 3, windowId: 10, url: "https://www.youtube.com/watch?v=new3", title: "New 3" }
+  ]);
+
+  firstPlay.resolve({ ok: true, ended: true });
+  await firstStart;
+
+  secondPlay.resolve({ ok: true, ended: false });
+  await secondStart;
+
+  assert.deepEqual(normalize(controller.getState()), {
+    queue: [{ tabId: 3, windowId: 10, url: "https://www.youtube.com/watch?v=new3", title: "New 3", kind: "video" }],
+    currentIndex: 0
+  });
+});
+
+test('{ ok: false, reason: "video-not-found" } 응답은 다음 큐 항목으로 skip한다', async () => {
+  const chromeApi = createChromeApi({
+    tabsById: {
+      1: { id: 1, url: "https://www.youtube.com/watch?v=abc123" },
+      2: { id: 2, url: "https://www.youtube.com/watch?v=def456" }
+    },
+    sendMessageResponses: [{ ok: false, reason: "video-not-found" }, { ok: true, ended: false }]
+  });
+  const controller = createQueueController(chromeApi);
+
+  await controller.start([
+    { tabId: 1, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First" },
+    { tabId: 2, windowId: 10, url: "https://www.youtube.com/watch?v=def456", title: "Second" }
+  ]);
+
+  assert.deepEqual(chromeApi.updates, [
+    { tabId: 1, updateInfo: { active: true } },
+    { tabId: 2, updateInfo: { active: true } }
+  ]);
+  assert.deepEqual(chromeApi.sentMessages, [
+    { tabId: 1, message: { type: "youtube-autoplay:play" } },
+    { tabId: 2, message: { type: "youtube-autoplay:play" } }
+  ]);
+  assert.deepEqual(controller.getState(), {
+    queue: [
+      { tabId: 1, windowId: 10, url: "https://www.youtube.com/watch?v=abc123", title: "First", kind: "video" },
+      { tabId: 2, windowId: 10, url: "https://www.youtube.com/watch?v=def456", title: "Second", kind: "video" }
+    ],
+    currentIndex: 1
+  });
 });
 
 test("runtime listener는 sender.tab.id를 ended 처리에 사용한다", async () => {

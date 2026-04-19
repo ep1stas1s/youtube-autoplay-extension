@@ -9,6 +9,7 @@
     let currentIndex = -1;
     let currentEntry = null;
     let resumeIndex = 0;
+    let runId = 0;
 
     function getState() {
       return {
@@ -22,6 +23,10 @@
       currentIndex = -1;
       currentEntry = null;
       resumeIndex = 0;
+    }
+
+    function isCurrentRun(candidateRunId) {
+      return candidateRunId === runId;
     }
 
     async function getPlayableTab(entry) {
@@ -42,16 +47,50 @@
       }
     }
 
-    async function playEntry(entry, index) {
+    function classifyPlayResponse(response) {
+      if (!response) {
+        return "skip";
+      }
+
+      if (response.reason === "play-blocked") {
+        return "wait";
+      }
+
+      if (response.ok !== true) {
+        return "skip";
+      }
+
+      if (response.ended === true) {
+        return "next";
+      }
+
+      if (response.ended === false) {
+        return "wait";
+      }
+
+      return "skip";
+    }
+
+    async function playEntry(candidateRunId, entry, index) {
+      if (!isCurrentRun(candidateRunId)) {
+        return "stale";
+      }
+
       const tab = await getPlayableTab(entry);
+
+      if (!isCurrentRun(candidateRunId)) {
+        return "stale";
+      }
 
       if (!tab) {
         return "skip";
       }
 
-      currentIndex = index;
-      currentEntry = entry;
-      resumeIndex = index + 1;
+      if (isCurrentRun(candidateRunId)) {
+        currentIndex = index;
+        currentEntry = entry;
+        resumeIndex = index + 1;
+      }
 
       try {
         await chromeApi.tabs.update(entry.tabId, { active: true });
@@ -69,24 +108,28 @@
         return "skip";
       }
 
-      if (response && response.reason === "play-blocked") {
-        return "wait";
+      if (!isCurrentRun(candidateRunId)) {
+        return "stale";
       }
 
-      if (response && response.ok === true && response.ended === true) {
-        return "next";
-      }
-
-      if (response && response.ok === true && response.ended === false) {
-        return "wait";
-      }
-
-      return "wait";
+      return classifyPlayResponse(response);
     }
 
-    async function advanceFrom(startIndex) {
+    async function advanceFrom(candidateRunId, startIndex) {
       for (let index = startIndex; index < queue.length; index += 1) {
-        const outcome = await playEntry(queue[index], index);
+        if (!isCurrentRun(candidateRunId)) {
+          return;
+        }
+
+        const outcome = await playEntry(candidateRunId, queue[index], index);
+
+        if (!isCurrentRun(candidateRunId)) {
+          return;
+        }
+
+        if (outcome === "stale") {
+          return;
+        }
 
         if (outcome === "skip" || outcome === "next") {
           continue;
@@ -97,10 +140,14 @@
         }
       }
 
-      resetQueue();
+      if (isCurrentRun(candidateRunId)) {
+        resetQueue();
+      }
     }
 
     async function start(nextQueue) {
+      runId += 1;
+      const candidateRunId = runId;
       const nextEntries = Array.isArray(nextQueue)
         ? nextQueue.map((entry) => shared.buildQueueEntry(entry)).filter(Boolean)
         : [];
@@ -115,7 +162,7 @@
         return;
       }
 
-      await advanceFrom(0);
+      await advanceFrom(candidateRunId, 0);
     }
 
     async function handleEnded(tabId) {
@@ -123,7 +170,8 @@
         return;
       }
 
-      await advanceFrom(resumeIndex);
+      const candidateRunId = runId;
+      await advanceFrom(candidateRunId, resumeIndex);
     }
 
     return {
