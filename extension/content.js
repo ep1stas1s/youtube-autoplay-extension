@@ -3,8 +3,44 @@
   let activeEndedHandler = null;
 
   function getVideoElement() {
+    const mainVideo = document.querySelector("video.html5-main-video");
+
+    if (mainVideo) {
+      return mainVideo;
+    }
+
+    const moviePlayerVideo = document.querySelector("#movie_player video");
+
+    if (moviePlayerVideo) {
+      return moviePlayerVideo;
+    }
+
     const videos = Array.from(document.querySelectorAll("video"));
-    return videos.find((video) => video.readyState > 0) || videos[0] || null;
+    const visibleVideo = videos.find((video) => {
+      if (typeof video.getClientRects === "function" && video.getClientRects().length > 0) {
+        return true;
+      }
+
+      if (typeof video.offsetWidth === "number" && typeof video.offsetHeight === "number") {
+        return video.offsetWidth > 0 || video.offsetHeight > 0;
+      }
+
+      return false;
+    });
+
+    return visibleVideo || videos[0] || null;
+  }
+
+  async function waitForVideoElement({ timeoutMs = 1500, intervalMs = 100 } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    let video = getVideoElement();
+
+    while (!video && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      video = getVideoElement();
+    }
+
+    return video;
   }
 
   function readTitle() {
@@ -27,13 +63,14 @@
     return shared.fallbackTitleForUrl(location.href);
   }
 
-  function inspectPage() {
+  async function inspectPage() {
     const kind = shared.getYoutubeVideoKind(location.href);
-    const video = getVideoElement();
 
     if (!kind) {
       return { playable: false, reason: "not-playable-url" };
     }
+
+    const video = await waitForVideoElement();
 
     if (!video) {
       return { playable: false, reason: "video-not-found" };
@@ -49,13 +86,13 @@
   }
 
   async function playCurrentVideo() {
-    const page = inspectPage();
+    const page = await inspectPage();
 
     if (!page.playable) {
       return { ok: false, reason: page.reason };
     }
 
-    const video = getVideoElement();
+    const video = await waitForVideoElement();
 
     if (!video) {
       return { ok: false, reason: "video-not-found" };
@@ -85,8 +122,8 @@
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === "youtube-autoplay:inspect") {
-      sendResponse(inspectPage());
-      return false;
+      inspectPage().then(sendResponse);
+      return true;
     }
 
     if (message.type === "youtube-autoplay:play") {
