@@ -29,9 +29,14 @@
 
   function inspectPage() {
     const kind = shared.getYoutubeVideoKind(location.href);
+    const video = getVideoElement();
 
     if (!kind) {
       return { playable: false, reason: "not-playable-url" };
+    }
+
+    if (!video) {
+      return { playable: false, reason: "video-not-found" };
     }
 
     return {
@@ -39,7 +44,7 @@
       url: location.href,
       title: readTitle(),
       kind,
-      ended: Boolean(getVideoElement() && getVideoElement().ended)
+      ended: Boolean(video.ended)
     };
   }
 
