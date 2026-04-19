@@ -92,6 +92,38 @@ function loadBackgroundRuntime(chromeApi) {
   return { listener };
 }
 
+function loadBackgroundServiceWorker(chromeApi) {
+  let listener = null;
+  const sharedSource = fs.readFileSync(path.join(__dirname, "..", "extension", "shared.js"), "utf8");
+  const backgroundSource = fs.readFileSync(path.join(__dirname, "..", "extension", "background.js"), "utf8");
+  const importScriptsCalls = [];
+  const context = {
+    console,
+    URL,
+    importScripts(...paths) {
+      importScriptsCalls.push(paths);
+      for (const scriptPath of paths) {
+        if (scriptPath === "shared.js") {
+          vm.runInNewContext(sharedSource, context, { filename: "extension/shared.js" });
+          continue;
+        }
+
+        throw new Error(`unexpected importScripts path: ${scriptPath}`);
+      }
+    },
+    chrome: chromeApi
+  };
+  context.globalThis = context;
+
+  context.chrome.runtime.onMessage.addListener = (fn) => {
+    listener = fn;
+  };
+
+  vm.runInNewContext(backgroundSource, context, { filename: "extension/background.js" });
+
+  return { listener, importScriptsCalls };
+}
+
 function invokeRuntimeListener(listener, message, sender = {}) {
   let resolveResponse;
   const responsePromise = new Promise((resolve) => {
@@ -316,4 +348,21 @@ test("runtime listener는 sender.tab.id를 ended 처리에 사용한다", async 
     { tabId: 1, message: { type: "youtube-autoplay:play" } },
     { tabId: 2, message: { type: "youtube-autoplay:play" } }
   ]);
+});
+
+test("service worker는 shared가 없으면 shared.js를 importScripts로 로드한다", () => {
+  const chromeApi = {
+    runtime: {
+      onMessage: {
+        addListener(fn) {
+          chromeApi.listener = fn;
+        }
+      }
+    }
+  };
+
+  const { listener, importScriptsCalls } = loadBackgroundServiceWorker(chromeApi);
+
+  assert.equal(typeof listener, "function");
+  assert.deepEqual(importScriptsCalls, [["shared.js"]]);
 });

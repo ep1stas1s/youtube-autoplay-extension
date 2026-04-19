@@ -1,8 +1,21 @@
 (function attachBackground(root) {
-  const shared =
-    typeof module !== "undefined" && module.exports
-      ? require("./shared")
-      : root.YoutubeAutoplayShared;
+  function resolveShared() {
+    if (typeof module !== "undefined" && module.exports) {
+      return require("./shared");
+    }
+
+    if (!root.YoutubeAutoplayShared && typeof root.importScripts === "function") {
+      root.importScripts("shared.js");
+    }
+
+    if (!root.YoutubeAutoplayShared) {
+      throw new Error("YoutubeAutoplayShared is not available");
+    }
+
+    return root.YoutubeAutoplayShared;
+  }
+
+  const shared = resolveShared();
 
   function createQueueController(chromeApi) {
     let queue = [];

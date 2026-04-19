@@ -103,7 +103,6 @@
     }
 
     if (video.ended) {
-      chrome.runtime.sendMessage({ type: "youtube-autoplay:ended", url: location.href });
       return { ok: true, ended: true };
     }
 

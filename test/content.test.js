@@ -365,10 +365,5 @@ test("play는 ended 비디오를 종료 메시지로 처리한다", async () => 
     ok: true,
     ended: true
   });
-  assert.deepEqual(normalize(messages), [
-    {
-      type: "youtube-autoplay:ended",
-      url: "https://www.youtube.com/watch?v=abc123"
-    }
-  ]);
+  assert.deepEqual(normalize(messages), []);
 });
