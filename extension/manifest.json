@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "YouTube Tab Autoplay",
-  "version": "0.1.0",
-  "description": "현재 창의 YouTube 영상 탭을 원하는 순서대로 자동 재생합니다.",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
+  "version": "0.3.0",
+  "description": "__MSG_extDescription__",
   "permissions": ["tabs", "scripting", "storage"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://youtube.com/*"
   ],
   "action": {
-    "default_title": "YouTube Tab Autoplay",
+    "default_title": "__MSG_extName__",
     "default_popup": "popup.html"
   },
   "background": {

@@ -1,0 +1,67 @@
+{
+  "extName": {
+    "message": "YouTube Tab Autoplay"
+  },
+  "extDescription": {
+    "message": "Scans YouTube video tabs in the current window and plays them in your chosen order."
+  },
+  "popupTitle": {
+    "message": "Current window playlist"
+  },
+  "refreshButton": {
+    "message": "Refresh"
+  },
+  "startButton": {
+    "message": "Start"
+  },
+  "initialStatus": {
+    "message": "Loading YouTube tabs in current window..."
+  },
+  "emptyQueue": {
+    "message": "No playable YouTube tabs in current window."
+  },
+  "loadingTabs": {
+    "message": "Loading YouTube tabs in current window..."
+  },
+  "noPlayableTabs": {
+    "message": "No playable YouTube tabs in current window."
+  },
+  "videosReady": {
+    "message": "$COUNT$ videos ready.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "scanFailed": {
+    "message": "Could not load current window tabs."
+  },
+  "startingPlayback": {
+    "message": "Starting autoplay..."
+  },
+  "startFailed": {
+    "message": "Could not start autoplay."
+  },
+  "videoLabel": {
+    "message": "Video"
+  },
+  "shortsLabel": {
+    "message": "Shorts"
+  },
+  "videoListLabel": {
+    "message": "Video list"
+  },
+  "playlistTab": {
+    "message": "Playlist"
+  },
+  "settingsTab": {
+    "message": "Settings"
+  },
+  "autoStartLabel": {
+    "message": "Auto continue playback"
+  },
+  "autoStartHint": {
+    "message": "When enabled, playback starts from the current YouTube tab toward the right tabs."
+  }
+}

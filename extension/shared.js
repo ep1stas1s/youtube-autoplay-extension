@@ -33,12 +33,18 @@
     return getYoutubeVideoKind(url) !== null;
   }
 
-  function fallbackTitleForUrl(url) {
+  function normalizeLanguage(language) {
+    return String(language || "").toLowerCase().startsWith("ko") ? "ko" : "en";
+  }
+
+  function fallbackTitleForUrl(url, language) {
     const parsed = parseUrl(url);
     const kind = getYoutubeVideoKind(url);
+    const locale = normalizeLanguage(language || "ko");
+    const videoLabel = locale === "ko" ? "영상" : "Video";
 
     if (!parsed || !kind) {
-      return "YouTube 영상";
+      return `YouTube ${videoLabel}`;
     }
 
     if (kind === "shorts") {
@@ -46,7 +52,7 @@
       return `YouTube Shorts ${id}`;
     }
 
-    return `YouTube 영상 ${parsed.searchParams.get("v")}`;
+    return `YouTube ${videoLabel} ${parsed.searchParams.get("v")}`;
   }
 
   function buildQueueEntry(input) {
@@ -60,7 +66,7 @@
       tabId: input.tabId,
       windowId: input.windowId,
       url: input.url,
-      title: input.title && input.title.trim() ? input.title.trim() : fallbackTitleForUrl(input.url),
+      title: input.title && input.title.trim() ? input.title.trim() : fallbackTitleForUrl(input.url, input.language),
       kind
     };
   }

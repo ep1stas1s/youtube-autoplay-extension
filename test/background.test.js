@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const { createQueueController } = require("../extension/background");
+const { createQueueController, createAutoStartController } = require("../extension/background");
 
 function createChromeApi({ tabsById, sendMessageResponses = [], storageSession = null, scripting = null }) {
   const updates = [];
@@ -186,6 +186,82 @@ test("큐를 시작하면 첫 번째 탭을 활성화하고 play 메시지를 �
     { tabId: 1, message: { type: "youtube-autoplay:play" } }
   ]);
   assert.deepEqual(controller.getState(), { queue: [], currentIndex: -1 });
+});
+
+test("자동 시작이 켜져 있으면 활성 탭부터 오른쪽 유튜브 영상 탭만 큐로 시작한다", async () => {
+  const startedQueues = [];
+  const chromeApi = {
+    storage: {
+      local: {
+        async get() {
+          return { youtubeAutoplayAutoStartEnabled: true };
+        }
+      }
+    },
+    tabs: {
+      async get(tabId) {
+        return { id: tabId, windowId: 10, index: 1, active: true, url: "https://www.youtube.com/watch?v=current", title: "Current" };
+      },
+      async query(queryInfo) {
+        assert.deepEqual(queryInfo, { windowId: 10 });
+        return [
+          { id: 1, windowId: 10, index: 0, url: "https://www.youtube.com/watch?v=left", title: "Left" },
+          { id: 2, windowId: 10, index: 1, url: "https://www.youtube.com/watch?v=current", title: "Current" },
+          { id: 3, windowId: 10, index: 2, url: "https://www.youtube.com/", title: "Home" },
+          { id: 4, windowId: 10, index: 3, url: "https://www.youtube.com/shorts/right", title: "Right" }
+        ];
+      }
+    }
+  };
+  const queueController = {
+    getState() {
+      return { queue: [], currentIndex: -1 };
+    },
+    async start(queue) {
+      startedQueues.push(queue);
+    }
+  };
+  const autoStartController = createAutoStartController(chromeApi, queueController);
+
+  await autoStartController.startFromTab(2, 10);
+
+  assert.deepEqual(normalize(startedQueues), [[
+    { tabId: 2, windowId: 10, url: "https://www.youtube.com/watch?v=current", title: "Current", kind: "video" },
+    { tabId: 4, windowId: 10, url: "https://www.youtube.com/shorts/right", title: "Right", kind: "shorts" }
+  ]]);
+});
+
+test("자동 시작이 꺼져 있으면 활성 탭이어도 큐를 시작하지 않는다", async () => {
+  const startedQueues = [];
+  const chromeApi = {
+    storage: {
+      local: {
+        async get() {
+          return { youtubeAutoplayAutoStartEnabled: false };
+        }
+      }
+    },
+    tabs: {
+      async get() {
+        return { id: 2, windowId: 10, index: 1, active: true, url: "https://www.youtube.com/watch?v=current", title: "Current" };
+      },
+      async query() {
+        throw new Error("query should not run");
+      }
+    }
+  };
+  const autoStartController = createAutoStartController(chromeApi, {
+    getState() {
+      return { queue: [], currentIndex: -1 };
+    },
+    async start(queue) {
+      startedQueues.push(queue);
+    }
+  });
+
+  await autoStartController.startFromTab(2, 10);
+
+  assert.deepEqual(startedQueues, []);
 });
 
 test("닫힌 탭을 건너뛰고 다음 항목을 재생한다", async () => {

@@ -13,6 +13,126 @@
 
   const shared = resolveShared();
 
+  const FALLBACK_MESSAGES = {
+    en: {
+      extName: "YouTube Tab Autoplay",
+      popupTitle: "Current window playlist",
+      refreshButton: "Refresh",
+      startButton: "Start",
+      initialStatus: "Loading YouTube tabs in current window...",
+      emptyQueue: "No playable YouTube tabs in current window.",
+      loadingTabs: "Loading YouTube tabs in current window...",
+      noPlayableTabs: "No playable YouTube tabs in current window.",
+      videosReady: "$COUNT$ videos ready.",
+      scanFailed: "Could not load current window tabs.",
+      startingPlayback: "Starting autoplay...",
+      startFailed: "Could not start autoplay.",
+      videoLabel: "Video",
+      shortsLabel: "Shorts",
+      videoListLabel: "Video list",
+      playlistTab: "Playlist",
+      settingsTab: "Settings",
+      autoStartLabel: "Auto continue playback",
+      autoStartHint: "When enabled, playback starts from the current YouTube tab toward the right tabs."
+    },
+    ko: {
+      extName: "유튜브 탭 자동 재생",
+      popupTitle: "현재 창 재생 목록",
+      refreshButton: "새로고침",
+      startButton: "시작",
+      initialStatus: "현재 창의 유튜브 탭을 불러오는 중...",
+      emptyQueue: "현재 창에서 재생할 수 있는 유튜브 탭이 없습니다.",
+      loadingTabs: "현재 창의 유튜브 탭을 불러오는 중...",
+      noPlayableTabs: "현재 창에서 재생 가능한 유튜브 탭이 없습니다.",
+      videosReady: "$COUNT$개의 영상을 준비했습니다.",
+      scanFailed: "현재 창의 탭을 불러오지 못했습니다.",
+      startingPlayback: "자동 재생을 시작하는 중...",
+      startFailed: "자동 재생을 시작하지 못했습니다.",
+      videoLabel: "영상",
+      shortsLabel: "쇼츠",
+      videoListLabel: "영상 목록",
+      playlistTab: "목록",
+      settingsTab: "설정",
+      autoStartLabel: "자동 이어재생",
+      autoStartHint: "켜면 현재 YouTube 탭부터 오른쪽 탭까지 자동으로 순차 재생합니다."
+    }
+  };
+
+  const AUTO_START_ENABLED_KEY = "youtubeAutoplayAutoStartEnabled";
+
+  function normalizeLanguage(language) {
+    return String(language || "").toLowerCase().startsWith("ko") ? "ko" : "en";
+  }
+
+  function getPreferredLanguage(chrome) {
+    let language = "ko";
+
+    if (chrome.i18n && typeof chrome.i18n.getUILanguage === "function") {
+      language = normalizeLanguage(chrome.i18n.getUILanguage());
+    } else if (root.navigator && (root.navigator.language || root.navigator.userLanguage)) {
+      language = normalizeLanguage(root.navigator.language || root.navigator.userLanguage);
+    }
+
+    return language;
+  }
+
+  function createTranslator(chrome, preferredLanguage) {
+    const language = preferredLanguage || getPreferredLanguage(chrome);
+
+    return function translate(key, substitutions) {
+      if (chrome.i18n && typeof chrome.i18n.getMessage === "function") {
+        const message = chrome.i18n.getMessage(key, substitutions || []);
+
+        if (message) {
+          return message;
+        }
+      }
+
+      const fallback = FALLBACK_MESSAGES[language][key] || FALLBACK_MESSAGES.en[key] || key;
+      const values = Array.isArray(substitutions) ? substitutions : [substitutions];
+      return values.reduce((message, value, index) => {
+        const placeholder = index === 0 ? "$COUNT$" : `$${index + 1}$`;
+        return message.replaceAll(placeholder, String(value));
+      }, fallback);
+    };
+  }
+
+  function setText(document, id, value) {
+    const element = document.getElementById(id);
+
+    if (element) {
+      element.textContent = value;
+    }
+  }
+
+  function localizeDocument(document, t, chrome) {
+    if ("title" in document) {
+      document.title = t("extName");
+    }
+
+    if (document.documentElement) {
+      document.documentElement.lang = normalizeLanguage(
+        getPreferredLanguage(chrome)
+      );
+    }
+
+    setText(document, "popup-eyebrow", t("extName"));
+    setText(document, "popup-title", t("popupTitle"));
+    setText(document, "refresh-button", t("refreshButton"));
+    setText(document, "start-button", t("startButton"));
+    setText(document, "popup-status", t("initialStatus"));
+    setText(document, "playlist-tab-button", t("playlistTab"));
+    setText(document, "settings-tab-button", t("settingsTab"));
+    setText(document, "auto-start-label", t("autoStartLabel"));
+    setText(document, "auto-start-hint", t("autoStartHint"));
+
+    const queuePanel = document.getElementById("queue-panel");
+
+    if (queuePanel) {
+      queuePanel.setAttribute("aria-label", t("videoListLabel"));
+    }
+  }
+
   function moveItem(items, fromIndex, toIndex) {
     const next = items.slice();
 
@@ -30,16 +150,34 @@
     const listEl = document.getElementById("queue-list");
     const startButton = document.getElementById("start-button");
     const refreshButton = document.getElementById("refresh-button");
+    const playlistTabButton = document.getElementById("playlist-tab-button");
+    const settingsTabButton = document.getElementById("settings-tab-button");
+    const playlistView = document.getElementById("playlist-view");
+    const settingsView = document.getElementById("settings-view");
+    const autoStartToggle = document.getElementById("auto-start-toggle");
+    const language = getPreferredLanguage(chrome);
+    const t = createTranslator(chrome, language);
 
     if (!statusEl || !listEl || !startButton || !refreshButton) {
       return null;
     }
+
+    localizeDocument(document, t, chrome);
 
     const state = {
       queue: [],
       draggingIndex: null,
       isScanning: false
     };
+
+    function getLocalStorage() {
+      return chrome.storage &&
+        chrome.storage.local &&
+        typeof chrome.storage.local.get === "function" &&
+        typeof chrome.storage.local.set === "function"
+        ? chrome.storage.local
+        : null;
+    }
 
     function setStatus(message) {
       statusEl.textContent = message;
@@ -51,10 +189,55 @@
       listEl.setAttribute("aria-busy", state.isScanning ? "true" : "false");
     }
 
+    function selectView(viewName) {
+      const isSettings = viewName === "settings";
+
+      if (playlistView) {
+        playlistView.hidden = isSettings;
+      }
+
+      if (settingsView) {
+        settingsView.hidden = !isSettings;
+      }
+
+      if (playlistTabButton) {
+        playlistTabButton.setAttribute("aria-selected", isSettings ? "false" : "true");
+      }
+
+      if (settingsTabButton) {
+        settingsTabButton.setAttribute("aria-selected", isSettings ? "true" : "false");
+      }
+    }
+
+    async function loadAutoStartSetting() {
+      const localStorage = getLocalStorage();
+
+      if (!autoStartToggle || !localStorage) {
+        return;
+      }
+
+      try {
+        const values = await localStorage.get(AUTO_START_ENABLED_KEY);
+        autoStartToggle.checked = values && values[AUTO_START_ENABLED_KEY] === true;
+      } catch (_error) {
+        autoStartToggle.checked = false;
+      }
+    }
+
+    async function saveAutoStartSetting() {
+      const localStorage = getLocalStorage();
+
+      if (!autoStartToggle || !localStorage) {
+        return;
+      }
+
+      await localStorage.set({ [AUTO_START_ENABLED_KEY]: autoStartToggle.checked === true });
+    }
+
     function renderEmptyState() {
       const item = document.createElement("li");
       item.className = "queue-empty";
-      item.textContent = "현재 창에서 재생할 수 있는 유튜브 탭이 없습니다.";
+      item.textContent = t("emptyQueue");
       item.setAttribute("role", "presentation");
       listEl.appendChild(item);
     }
@@ -111,7 +294,7 @@
 
       const kind = document.createElement("span");
       kind.className = `kind-label kind-label-${entry.kind}`;
-      kind.textContent = entry.kind === "shorts" ? "쇼츠" : "영상";
+      kind.textContent = entry.kind === "shorts" ? t("shortsLabel") : t("videoLabel");
 
       const url = document.createElement("span");
       url.className = "queue-item-url";
@@ -188,7 +371,7 @@
 
     async function scanCurrentWindow() {
       state.isScanning = true;
-      setStatus("현재 창의 유튜브 탭을 불러오는 중...");
+      setStatus(t("loadingTabs"));
       renderQueue();
 
       try {
@@ -220,7 +403,8 @@
                 tabId: tab.id,
                 windowId: tab.windowId,
                 url: response.url || tab.url,
-                title: response.title || tab.title
+                title: response.title || tab.title,
+                language
               });
             }
           } catch (_error) {
@@ -232,7 +416,8 @@
               tabId: tab.id,
               windowId: tab.windowId,
               url: tab.url,
-              title: tab.title
+              title: tab.title,
+              language
             });
           }
 
@@ -244,13 +429,13 @@
         state.queue = queue;
 
         if (queue.length === 0) {
-          setStatus("현재 창에서 재생 가능한 유튜브 탭이 없습니다.");
+          setStatus(t("noPlayableTabs"));
         } else {
-          setStatus(`${queue.length}개의 영상을 준비했습니다.`);
+          setStatus(t("videosReady", [String(queue.length)]));
         }
       } catch (_error) {
         state.queue = [];
-        setStatus("현재 창의 탭을 불러오지 못했습니다.");
+        setStatus(t("scanFailed"));
       } finally {
         state.isScanning = false;
         renderQueue();
@@ -263,7 +448,7 @@
       }
 
       state.isScanning = true;
-      setStatus("자동 재생을 시작하는 중...");
+      setStatus(t("startingPlayback"));
       updateControls();
 
       try {
@@ -279,7 +464,7 @@
         closeWindow();
       } catch (_error) {
         state.isScanning = false;
-        setStatus("자동 재생을 시작하지 못했습니다.");
+        setStatus(t("startFailed"));
         updateControls();
       }
     }
@@ -292,6 +477,25 @@
       void scanCurrentWindow();
     });
 
+    if (playlistTabButton) {
+      playlistTabButton.addEventListener("click", () => {
+        selectView("playlist");
+      });
+    }
+
+    if (settingsTabButton) {
+      settingsTabButton.addEventListener("click", () => {
+        selectView("settings");
+      });
+    }
+
+    if (autoStartToggle) {
+      autoStartToggle.addEventListener("change", () => {
+        void saveAutoStartSetting();
+      });
+    }
+
+    void loadAutoStartSetting();
     renderQueue();
 
     return {
@@ -330,6 +534,8 @@
 
   const api = {
     moveItem,
+    createTranslator,
+    getPreferredLanguage,
     createPopupController,
     initPopup
   };

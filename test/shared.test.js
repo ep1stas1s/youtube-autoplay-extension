@@ -64,6 +64,23 @@ test("제목이 없으면 URL 기반 fallback 제목을 만든다", () => {
   );
 });
 
+test("fallback 제목은 언어 인자를 따른다", () => {
+  assert.equal(
+    fallbackTitleForUrl("https://www.youtube.com/watch?v=abc123", "en"),
+    "YouTube Video abc123"
+  );
+  assert.equal(
+    buildQueueEntry({
+      tabId: 11,
+      windowId: 22,
+      url: "https://www.youtube.com/watch?v=abc123",
+      title: " ",
+      language: "en-US"
+    }).title,
+    "YouTube Video abc123"
+  );
+});
+
 test("잘못된 큐 입력은 null을 반환한다", () => {
   assert.equal(
     buildQueueEntry({

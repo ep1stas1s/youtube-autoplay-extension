@@ -17,6 +17,7 @@
 
   const shared = resolveShared();
   const QUEUE_STATE_KEY = "youtubeAutoplayQueueState";
+  const AUTO_START_ENABLED_KEY = "youtubeAutoplayAutoStartEnabled";
 
   function createQueueController(chromeApi) {
     let queue = [];
@@ -312,7 +313,128 @@
     };
   }
 
-  const api = { createQueueController };
+  function createAutoStartController(chromeApi, queueController) {
+    let startChain = Promise.resolve();
+
+    function getLocalStorage() {
+      return chromeApi &&
+        chromeApi.storage &&
+        chromeApi.storage.local &&
+        typeof chromeApi.storage.local.get === "function"
+        ? chromeApi.storage.local
+        : null;
+    }
+
+    async function isEnabled() {
+      const localStorage = getLocalStorage();
+
+      if (!localStorage) {
+        return false;
+      }
+
+      try {
+        const values = await localStorage.get(AUTO_START_ENABLED_KEY);
+        return values && values[AUTO_START_ENABLED_KEY] === true;
+      } catch (_error) {
+        return false;
+      }
+    }
+
+    function isQueueActive() {
+      if (!queueController || typeof queueController.getState !== "function") {
+        return false;
+      }
+
+      const state = queueController.getState();
+      return state && Array.isArray(state.queue) && state.queue.length > 0;
+    }
+
+    async function buildQueueFromTab(tabId, windowId) {
+      const activeTab = await chromeApi.tabs.get(tabId);
+
+      if (!activeTab || typeof activeTab.url !== "string" || !shared.isPlayableYoutubeUrl(activeTab.url)) {
+        return [];
+      }
+
+      const activeIndex = typeof activeTab.index === "number" ? activeTab.index : 0;
+      const targetWindowId = activeTab.windowId !== undefined ? activeTab.windowId : windowId;
+      const tabs = await chromeApi.tabs.query({ windowId: targetWindowId });
+
+      return (Array.isArray(tabs) ? tabs : [])
+        .filter((tab) => (
+          tab &&
+          typeof tab.url === "string" &&
+          typeof tab.index === "number" &&
+          tab.index >= activeIndex &&
+          shared.isPlayableYoutubeUrl(tab.url)
+        ))
+        .sort((left, right) => {
+          if (left.index !== right.index) {
+            return left.index - right.index;
+          }
+
+          return (left.id || 0) - (right.id || 0);
+        })
+        .map((tab) => shared.buildQueueEntry({
+          tabId: tab.id,
+          windowId: tab.windowId,
+          url: tab.url,
+          title: tab.title
+        }))
+        .filter(Boolean);
+    }
+
+    async function startFromTab(tabId, windowId) {
+      if (!chromeApi.tabs || typeof chromeApi.tabs.get !== "function" || typeof chromeApi.tabs.query !== "function") {
+        return;
+      }
+
+      if (isQueueActive() || !(await isEnabled())) {
+        return;
+      }
+
+      const queue = await buildQueueFromTab(tabId, windowId);
+
+      if (queue.length === 0 || isQueueActive()) {
+        return;
+      }
+
+      await queueController.start(queue);
+    }
+
+    function enqueueStart(tabId, windowId) {
+      startChain = startChain
+        .catch(() => {})
+        .then(() => startFromTab(tabId, windowId))
+        .catch(() => {});
+      return startChain;
+    }
+
+    async function startFromActiveTab() {
+      if (!chromeApi.tabs || typeof chromeApi.tabs.query !== "function") {
+        return;
+      }
+
+      const tabs = await chromeApi.tabs.query({ active: true, currentWindow: true });
+      const activeTab = Array.isArray(tabs) ? tabs[0] : null;
+
+      if (activeTab && activeTab.id !== undefined) {
+        await startFromTab(activeTab.id, activeTab.windowId);
+      }
+    }
+
+    return {
+      startFromTab,
+      enqueueStart,
+      startFromActiveTab
+    };
+  }
+
+  const api = {
+    AUTO_START_ENABLED_KEY,
+    createQueueController,
+    createAutoStartController
+  };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
@@ -322,6 +444,7 @@
 
   if (root.chrome && root.chrome.runtime && root.chrome.runtime.onMessage) {
     const controller = createQueueController(root.chrome);
+    const autoStartController = createAutoStartController(root.chrome, controller);
 
     root.chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!message || typeof message.type !== "string") {
@@ -365,5 +488,35 @@
 
       return false;
     });
+
+    if (root.chrome.tabs && root.chrome.tabs.onActivated) {
+      root.chrome.tabs.onActivated.addListener((activeInfo) => {
+        if (activeInfo && activeInfo.tabId !== undefined) {
+          autoStartController.enqueueStart(activeInfo.tabId, activeInfo.windowId);
+        }
+      });
+    }
+
+    if (root.chrome.tabs && root.chrome.tabs.onUpdated) {
+      root.chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+        const hasRelevantChange = changeInfo && (changeInfo.url || changeInfo.status === "complete");
+
+        if (hasRelevantChange && tab && tab.active === true) {
+          autoStartController.enqueueStart(tabId, tab.windowId);
+        }
+      });
+    }
+
+    if (root.chrome.runtime.onInstalled) {
+      root.chrome.runtime.onInstalled.addListener(() => {
+        void autoStartController.startFromActiveTab();
+      });
+    }
+
+    if (root.chrome.runtime.onStartup) {
+      root.chrome.runtime.onStartup.addListener(() => {
+        void autoStartController.startFromActiveTab();
+      });
+    }
   }
 })(typeof globalThis !== "undefined" ? globalThis : window);

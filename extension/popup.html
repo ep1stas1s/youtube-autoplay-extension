@@ -1,28 +1,45 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>유튜브 탭 자동 재생</title>
+    <title>YouTube Tab Autoplay</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main class="popup-shell">
       <header class="popup-header">
         <div>
-          <p class="eyebrow">유튜브 탭 자동 재생</p>
-          <h1 class="popup-title">현재 창 재생 목록</h1>
+          <p id="popup-eyebrow" class="eyebrow">YouTube Tab Autoplay</p>
+          <h1 id="popup-title" class="popup-title">Current window playlist</h1>
         </div>
         <div class="header-actions">
-          <button id="refresh-button" type="button" class="button button-secondary">새로고침</button>
-          <button id="start-button" type="button" class="button button-primary" disabled>시작</button>
+          <button id="refresh-button" type="button" class="button button-secondary">Refresh</button>
+          <button id="start-button" type="button" class="button button-primary" disabled>Start</button>
         </div>
       </header>
 
-      <p id="popup-status" class="popup-status" role="status" aria-live="polite">현재 창의 유튜브 탭을 불러오는 중...</p>
+      <nav class="popup-tabs" aria-label="Popup sections">
+        <button id="playlist-tab-button" class="tab-button" type="button" aria-selected="true">Playlist</button>
+        <button id="settings-tab-button" class="tab-button" type="button" aria-selected="false">Settings</button>
+      </nav>
 
-      <section class="queue-panel" aria-label="영상 목록">
-        <ol id="queue-list" class="queue-list"></ol>
+      <p id="popup-status" class="popup-status" role="status" aria-live="polite">Loading YouTube tabs in current window...</p>
+
+      <section id="playlist-view">
+        <section id="queue-panel" class="queue-panel" aria-label="Video list">
+          <ol id="queue-list" class="queue-list"></ol>
+        </section>
+      </section>
+
+      <section id="settings-view" hidden>
+        <label class="setting-row" for="auto-start-toggle">
+          <span>
+            <span id="auto-start-label" class="setting-title">Auto continue playback</span>
+            <span id="auto-start-hint" class="setting-hint">When enabled, playback starts from the current YouTube tab toward the right tabs.</span>
+          </span>
+          <input id="auto-start-toggle" class="toggle-input" type="checkbox" />
+        </label>
       </section>
     </main>
 
