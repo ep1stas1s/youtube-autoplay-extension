@@ -33,7 +33,10 @@
       playlistTab: "Playlist",
       settingsTab: "Settings",
       autoStartLabel: "Auto continue playback",
-      autoStartHint: "When enabled, playback starts from the current YouTube tab toward the right tabs."
+      autoStartHint: "When enabled, playback starts from the current YouTube tab toward the right tabs.",
+      shortcutLabel: "Start shortcut",
+      shortcutHint: "Set or change the shortcut in Chrome extension shortcuts.",
+      shortcutSettingsButton: "Configure"
     },
     ko: {
       extName: "유튜브 탭 자동 재생",
@@ -54,7 +57,10 @@
       playlistTab: "목록",
       settingsTab: "설정",
       autoStartLabel: "자동 이어재생",
-      autoStartHint: "켜면 현재 YouTube 탭부터 오른쪽 탭까지 자동으로 순차 재생합니다."
+      autoStartHint: "켜면 현재 YouTube 탭부터 오른쪽 탭까지 자동으로 순차 재생합니다.",
+      shortcutLabel: "시작 단축키",
+      shortcutHint: "Chrome 확장 프로그램 단축키 설정에서 키 조합을 지정할 수 있습니다.",
+      shortcutSettingsButton: "설정하기"
     }
   };
 
@@ -125,6 +131,9 @@
     setText(document, "settings-tab-button", t("settingsTab"));
     setText(document, "auto-start-label", t("autoStartLabel"));
     setText(document, "auto-start-hint", t("autoStartHint"));
+    setText(document, "shortcut-label", t("shortcutLabel"));
+    setText(document, "shortcut-hint", t("shortcutHint"));
+    setText(document, "shortcut-settings-button", t("shortcutSettingsButton"));
 
     const queuePanel = document.getElementById("queue-panel");
 
@@ -155,6 +164,7 @@
     const playlistView = document.getElementById("playlist-view");
     const settingsView = document.getElementById("settings-view");
     const autoStartToggle = document.getElementById("auto-start-toggle");
+    const shortcutSettingsButton = document.getElementById("shortcut-settings-button");
     const language = getPreferredLanguage(chrome);
     const t = createTranslator(chrome, language);
 
@@ -492,6 +502,14 @@
     if (autoStartToggle) {
       autoStartToggle.addEventListener("change", () => {
         void saveAutoStartSetting();
+      });
+    }
+
+    if (shortcutSettingsButton) {
+      shortcutSettingsButton.addEventListener("click", () => {
+        if (chrome.tabs && typeof chrome.tabs.create === "function") {
+          void chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+        }
       });
     }
 

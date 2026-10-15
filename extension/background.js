@@ -384,18 +384,18 @@
         .filter(Boolean);
     }
 
-    async function startFromTab(tabId, windowId) {
+    async function startFromTab(tabId, windowId, force) {
       if (!chromeApi.tabs || typeof chromeApi.tabs.get !== "function" || typeof chromeApi.tabs.query !== "function") {
         return;
       }
 
-      if (isQueueActive() || !(await isEnabled())) {
+      if ((!force && isQueueActive()) || (!force && !(await isEnabled()))) {
         return;
       }
 
       const queue = await buildQueueFromTab(tabId, windowId);
 
-      if (queue.length === 0 || isQueueActive()) {
+      if (queue.length === 0 || (!force && isQueueActive())) {
         return;
       }
 
@@ -410,23 +410,50 @@
       return startChain;
     }
 
-    async function startFromActiveTab() {
+    async function startFromActiveTab(force) {
       if (!chromeApi.tabs || typeof chromeApi.tabs.query !== "function") {
         return;
       }
 
-      const tabs = await chromeApi.tabs.query({ active: true, currentWindow: true });
+      const tabs = await chromeApi.tabs.query({ active: true, lastFocusedWindow: true });
       const activeTab = Array.isArray(tabs) ? tabs[0] : null;
 
       if (activeTab && activeTab.id !== undefined) {
-        await startFromTab(activeTab.id, activeTab.windowId);
+        await startFromTab(activeTab.id, activeTab.windowId, force === true);
+      }
+    }
+
+    async function startCurrentWindow() {
+      if (!chromeApi.tabs || typeof chromeApi.tabs.query !== "function") {
+        return;
+      }
+
+      const tabs = await chromeApi.tabs.query({ currentWindow: true });
+      const queue = (Array.isArray(tabs) ? tabs : [])
+        .filter((tab) => tab && typeof tab.url === "string" && shared.isPlayableYoutubeUrl(tab.url))
+        .sort((left, right) => {
+          const leftIndex = typeof left.index === "number" ? left.index : 0;
+          const rightIndex = typeof right.index === "number" ? right.index : 0;
+          return leftIndex - rightIndex || (left.id || 0) - (right.id || 0);
+        })
+        .map((tab) => shared.buildQueueEntry({
+          tabId: tab.id,
+          windowId: tab.windowId,
+          url: tab.url,
+          title: tab.title
+        }))
+        .filter(Boolean);
+
+      if (queue.length > 0) {
+        await queueController.start(queue);
       }
     }
 
     return {
       startFromTab,
       enqueueStart,
-      startFromActiveTab
+      startFromActiveTab,
+      startCurrentWindow
     };
   }
 
@@ -516,6 +543,16 @@
     if (root.chrome.runtime.onStartup) {
       root.chrome.runtime.onStartup.addListener(() => {
         void autoStartController.startFromActiveTab();
+      });
+    }
+
+    if (root.chrome.commands && root.chrome.commands.onCommand) {
+      root.chrome.commands.onCommand.addListener((command) => {
+        if (command === "start-autoplay") {
+          void autoStartController.startCurrentWindow().catch((error) => {
+            console.error("Could not start autoplay from shortcut", error);
+          });
+        }
       });
     }
   }

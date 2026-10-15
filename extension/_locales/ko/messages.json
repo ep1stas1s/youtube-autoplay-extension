@@ -63,5 +63,14 @@
   },
   "autoStartHint": {
     "message": "켜면 현재 YouTube 탭부터 오른쪽 탭까지 자동으로 순차 재생합니다."
+  },
+  "shortcutLabel": {
+    "message": "시작 단축키"
+  },
+  "shortcutHint": {
+    "message": "Chrome 확장 프로그램 단축키 설정에서 키 조합을 지정할 수 있습니다."
+  },
+  "shortcutSettingsButton": {
+    "message": "설정하기"
   }
 }

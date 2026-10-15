@@ -16,6 +16,15 @@
   "background": {
     "service_worker": "background.js"
   },
+  "commands": {
+    "start-autoplay": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Start YouTube tab autoplay"
+    }
+  },
   "content_scripts": [
     {
       "matches": [

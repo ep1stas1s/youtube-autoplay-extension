@@ -259,6 +259,10 @@ button {
   cursor: pointer;
 }
 
+.shortcut-setting {
+  cursor: default;
+}
+
 .setting-title,
 .setting-hint {
   display: block;

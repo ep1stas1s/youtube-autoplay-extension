@@ -63,5 +63,14 @@
   },
   "autoStartHint": {
     "message": "When enabled, playback starts from the current YouTube tab toward the right tabs."
+  },
+  "shortcutLabel": {
+    "message": "Start shortcut"
+  },
+  "shortcutHint": {
+    "message": "Set or change the shortcut in Chrome extension shortcuts."
+  },
+  "shortcutSettingsButton": {
+    "message": "Configure"
   }
 }
